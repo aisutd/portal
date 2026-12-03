@@ -53,7 +53,18 @@ export default async function AcademyPage() {
         <MobileAcademy
           workshops={workshops}
           resources={resources}
-          featuredLesson={featured ? featured : null}
+          featuredWorkshop={featured ?? undefined}
+          featuredLesson={
+            featured
+              ? {
+                  title: featured.title,
+                  videoUrl: featured.recordingUrl ?? null,
+                  workshopId: featured.id,
+                  userId: viewer.id,
+                  completed: featured.progressCompleted,
+                }
+              : undefined
+          }
         />
       </div>
 
