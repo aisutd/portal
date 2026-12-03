@@ -5,7 +5,7 @@ import { Footer } from "@/components/footer";
 import { VideoNotesPanel } from "@/components/academy/video-notes-panel";
 import { WorkshopQuizPanel } from "@/components/academy/workshop-quiz-panel";
 import { CourseSequence } from "@/components/academy/course-sequence";
-import type { AcademyWorkshopSummary, AcademyWorkshopDetail, AcademyResource } from "@/lib/academy-content";
+import type { AcademyWorkshopSummary, AcademyResource, AcademyWorkshopDetail } from "@/lib/academy-content";
 import { AcademyGradientBackground } from "@/components/academy/gradient-background";
 import { Button } from "@/components/ui/button";
 import { FeaturedWorkshop } from "@/components/academy/featured-workshop";
@@ -13,17 +13,10 @@ import { FeaturedWorkshop } from "@/components/academy/featured-workshop";
 type MobileAcademyProps = {
   workshops: AcademyWorkshopSummary[];
   resources: AcademyResource[];
-  featuredWorkshop?: AcademyWorkshopDetail;
-  featuredLesson?: {
-    title: string;
-    videoUrl: string | null;
-    workshopId?: string;
-    userId?: string;
-    completed?: boolean;
-  };
+  featuredLesson: AcademyWorkshopDetail | null;
 };
 
-export function MobileAcademy({ workshops, resources, featuredLesson, featuredWorkshop }: MobileAcademyProps) {
+export function MobileAcademy({ workshops, resources, featuredLesson }: MobileAcademyProps) {
   const safeFeaturedLesson = featuredLesson ?? { title: "Featured workshop", videoUrl: null };
 
   return (
@@ -75,8 +68,7 @@ export function MobileAcademy({ workshops, resources, featuredLesson, featuredWo
           workshopId={safeFeaturedLesson.workshopId}
           userId={safeFeaturedLesson.userId}
           initiallyCompleted={safeFeaturedLesson.completed}
-          quizPanel={featuredWorkshop ? <WorkshopQuizPanel workshop={featuredWorkshop} /> : undefined}
-        />
+        /> */}
       </section>
 
       {/* Course Sequence */}
