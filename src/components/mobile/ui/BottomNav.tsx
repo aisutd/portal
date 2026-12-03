@@ -99,7 +99,7 @@ export function BottomNav() {
                     elements: {
                       avatarBox: cn(
                         "size-[30px] bg-brand rounded-full border-2 transition-all",
-                        isProfileActive ? "border-[#2f5fe8]" : "border-[#8a8a93]"
+                        isProfileActive ? "border-[#2f5fe8]" : "border-purple-border"
                       ),
                     },
                   }}

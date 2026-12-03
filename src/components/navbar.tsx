@@ -207,7 +207,7 @@ export function Navbar({ active = "Dashboard" }: NavbarProps) {
             <Link
               href="/profile"
               className={cn(
-                "relative flex shrink-0 items-center gap-[11px] hover:opacity-90 transition-all duration-200 px-[20px] py-[8px] rounded-full",
+                "relative flex shrink-0 items-center gap-[11px] text-purple hover:opacity-90 transition-all duration-200 px-[20px] py-[8px] rounded-full",
                 active === "Profile" ? "text-white" : "hover:scale-105"
               )}
             >
@@ -218,7 +218,7 @@ export function Navbar({ active = "Dashboard" }: NavbarProps) {
                     elements: {
                       avatarBox: cn(
                         "bg-brand text-white size-[36px] rounded-full border-2",
-                        active === "Profile" ? "border-white" : "border-[#8a8a93]"
+                        active === "Profile" ? "border-white" : "border-purple-border"
                       ),
                     },
                   }}
