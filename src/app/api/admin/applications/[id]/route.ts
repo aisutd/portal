@@ -8,6 +8,8 @@ import {
 import { canManageApplications, canReviewProgramType } from "@/lib/roles";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
+import { parseApplicationQuestions } from "@/lib/application-questions";
+import { applicationQuestionsSchema, prepareApplicationQuestions } from "@/lib/admin/application-question-editing";
 
 // Helper role checks
 const canModifyApplication = canManageApplications;
@@ -41,7 +43,8 @@ const updateApplicationSchema = z.object({
     }),
     
   visibleToUsers: z.boolean().optional(),
-  questions: z.any().optional(),
+  questions: applicationQuestionsSchema.optional(),
+  questionsUpdatedAt: z.string().optional(),
   requiredProfileFields: z
     .object({
       requirePhoneNumber: z.boolean().optional(),
@@ -102,7 +105,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   if (!application) return createErrorResponse("Application not found", "NOT_FOUND", 404);
 
-  if (!canReviewProgramType(currentUser.allowedProgramTypes, application.programType)) {
+  if ((application.isArchived && !canManageApplications(currentUser.user.role)) ||
+      !canReviewProgramType(currentUser.allowedProgramTypes, application.programType)) {
     return postingOutOfScopeResponse();
   }
 
@@ -110,9 +114,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     currentUserId: currentUser.user.id,
     application: {
       ...application,
-      questions: application.questionsJson ?? [],
+      questions: parseApplicationQuestions(application.questionsJson),
     },
-    questions: application.questionsJson ?? [], 
+    questions: parseApplicationQuestions(application.questionsJson),
   });
 }
 
@@ -128,11 +132,22 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const { id } = await params;
 
   try {
+    const application = await prisma.programApplication.findUnique({
+      where: { id }, select: { isArchived: true, questionsJson: true, updatedAt: true },
+    });
+    if (!application) return createErrorResponse("Application not found", "NOT_FOUND", 404);
+    if (application.isArchived) {
+      return createErrorResponse("Restore this application before editing or publishing it.", "CONFLICT", 409);
+    }
     const rawBody = await request.json();
     const parsed = updateApplicationSchema.safeParse(rawBody);
 
     if (!parsed.success) {
       return createErrorResponse("Invalid request body", "BAD_REQUEST", 400, parsed.error.format());
+    }
+
+    if (parsed.data.questions !== undefined && parsed.data.questionsUpdatedAt !== application.updatedAt.toISOString()) {
+      return createErrorResponse("Application questions have changed. Refresh before editing them.", "CONFLICT", 409);
     }
 
     const {
@@ -158,7 +173,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (link !== undefined) updateData.link = link;
     if (eligibility !== undefined) updateData.eligibility = eligibility;
     if (visibleToUsers !== undefined) updateData.visibleToUsers = visibleToUsers;
-    if (questions !== undefined) updateData.questionsJson = questions;
+    if (questions !== undefined) updateData.questionsJson = prepareApplicationQuestions(questions, application.questionsJson);
     if (requiredProfileFields !== undefined) updateData.requiredProfileFields = requiredProfileFields;
 
     if (openAt !== undefined) {
@@ -169,17 +184,20 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     const updatedApplication = await prisma.programApplication.update({
-      where: { id },
+      where: { id, isArchived: false, ...(questions !== undefined ? { updatedAt: application.updatedAt } : {}) },
       data: updateData,
     });
 
     return NextResponse.json({
       application: {
         ...updatedApplication,
-        questions: updatedApplication.questionsJson ?? [],
+        questions: parseApplicationQuestions(updatedApplication.questionsJson),
       },
     });
   } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2025") {
+      return createErrorResponse("Application has changed. Refresh and try again.", "CONFLICT", 409);
+    }
     console.error("Failed to update application:", error);
     return createErrorResponse("Failed to update application", "INTERNAL_SERVER_ERROR", 500);
   }

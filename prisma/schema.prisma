@@ -189,6 +189,7 @@ model Event {
   imageUrl             String?
   eligibilityRules     Json?
   isPublished          Boolean          @default(false)
+  isArchived           Boolean          @default(false)
   checkInToken         String           @unique @default(uuid())
   attendances          Attendance[]
   tags                 EventTag[]
@@ -335,6 +336,7 @@ model ProgramApplication {
   closeAt               DateTime
   decisionDate          DateTime?
   visibleToUsers        Boolean                 @default(true)
+  isArchived            Boolean                 @default(false)
   retentionUntil        DateTime?
   createdById           String
   createdAt             DateTime                @default(now())

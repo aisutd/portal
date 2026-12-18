@@ -27,6 +27,7 @@ import {
   type FieldValues,
 } from "@/lib/application-form";
 import { FormattedLinks } from "@/components/ui/formatted-link";
+import { parseApplicationQuestions, questionAnswersForForm, questionAnswersForStorage, type ApplicationQuestion } from "@/lib/application-questions";
 
 export type QuestionType =
   | "TEXT"
@@ -210,6 +211,7 @@ function ApplyFormContent() {
 
   const saveTimerRef = useRef<number | null>(null);
   const fieldValuesRef = useRef<FieldValues>({});
+  const questionDefinitionsRef = useRef<ApplicationQuestion[]>([]);
   const isReviewStep = activeStep === layout.reviewStepIndex;
 
   const GENERIC_FILE_ACCEPT = ".jpg,.jpeg,.png,.pdf,.docx,.txt,image/jpeg,image/png,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain";
@@ -258,7 +260,7 @@ function ApplyFormContent() {
         setApplicationLink(applicationPayload?.application?.link ?? []);
         console.log(applicationLink);
         // Extract raw data with null coalescing to protect against missing properties
-        const rawQuestions = applicationPayload?.application?.questions ?? [];
+        const rawQuestions = parseApplicationQuestions(applicationPayload?.application?.questions);
         const rawRequirements = applicationPayload?.application?.requiredProfileFields as
           | Record<string, boolean>
           | undefined;
@@ -285,47 +287,14 @@ function ApplyFormContent() {
         }
 
         // Process custom dynamic application questions
-        rawQuestions.forEach((q, idx) => {
-          if (typeof q === "string") {
-            const cleanLabel = q.trim() || `Question ${idx + 1}`;
-            qMap[cleanLabel] = { label: cleanLabel, type: "TEXT" };
-            normalizedLabels.push(cleanLabel);
-          } else if (q && typeof q === "object") {
-            const cleanLabel = q.label?.trim() || `Question ${idx + 1}`;
-            const rawType = String(q.type || "").toUpperCase().trim();
-            let normalizedType: QuestionType = "TEXT";
-
-            if (rawType === "DROPDOWN" || rawType === "SELECT") {
-              normalizedType = "DROPDOWN";
-            } else if (rawType === "FILE") {
-              normalizedType = "FILE";
-            } else if (
-              rawType === "CHECKBOX" ||
-              rawType === "MULTISELECT"
-            ) {
-              normalizedType = "CHECKBOX";
-            } else if (
-              rawType === "LONG_TEXT" ||
-              rawType === "LONGTEXT" ||
-              rawType === "TEXTAREA" ||
-              rawType === "PARAGRAPH"
-            ) {
-              normalizedType = "LONG_TEXT";
-            } else {
-              normalizedType = "TEXT";
-            }
-
-            qMap[cleanLabel] = {
-              ...q,
-              label: cleanLabel,
-              type: normalizedType,
-            };
-            normalizedLabels.push(cleanLabel);
-          }
+        rawQuestions.forEach((question) => {
+          qMap[question.label] = question;
+          normalizedLabels.push(question.label);
         });
 
         // Update state if request wasn't aborted
         if (!controller.signal.aborted) {
+          questionDefinitionsRef.current = rawQuestions;
           setQuestionsMap(qMap);
 
           const profileHasResume = Boolean(profilePayload.profile?.resumeFile?.fileName);
@@ -337,7 +306,7 @@ function ApplyFormContent() {
           const profileValues = profileToFieldValues(profilePayload.profile);
           const draftValues = extractStringValues(
             nextLayout.allFieldLabels,
-            draftPayload.draft?.formPayloadJson,
+            questionAnswersForForm(draftPayload.draft?.formPayloadJson, rawQuestions),
           );
 
           const draftPayloadObj =
@@ -647,7 +616,7 @@ function ApplyFormContent() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          formPayloadJson: nextValues,
+          formPayloadJson: questionAnswersForStorage(nextValues, questionDefinitionsRef.current, true),
           stepIndex: nextStepIndex,
         }),
       });

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createErrorResponse } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@clerk/nextjs/server";
+import { parseApplicationQuestions } from "@/lib/application-questions";
 
 export interface Question {
   id: string;
@@ -85,13 +86,7 @@ function parseQuestions(questionsJson: unknown): Question[] {
     return [];
   }
 
-  return rawQuestions.map((q, index) => {
-    const item = typeof q === "object" && q !== null ? q : {};
-    return {
-      ...(item as Record<string, unknown>),
-      id: (item as { id?: string }).id || `q_${index}`,
-    } as Question;
-  });
+  return parseApplicationQuestions(rawQuestions);
 }
 
 export async function GET(
@@ -103,7 +98,7 @@ export async function GET(
 
   // 1. Fetch the application
   const application = await prisma.programApplication.findUnique({
-    where: { id },
+    where: { id, isArchived: false },
     select: {
       id: true,
       title: true,

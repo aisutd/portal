@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createErrorResponse } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import { normalizeQuestions } from "@/lib/application-form";
+import { parseApplicationQuestions, questionAnswersForForm, questionAnswersForStorage } from "@/lib/application-questions";
 
 async function getCurrentUser() {
   const session = await auth();
@@ -68,15 +69,21 @@ export async function GET(
 
   const { application, ...rest } = submission;
   const { questionsJson, ...applicationRest } = application;
+  const questions = parseApplicationQuestions(questionsJson);
+  const storedAnswers = questionAnswersForStorage(rest.formPayloadJson, questions);
+  const answers = questionAnswersForForm(storedAnswers, questions);
+  // This response serves label-based desktop/mobile readers; storage remains ID-based.
+  for (const question of questions) delete answers[question.id];
 
   return NextResponse.json({
     submission: {
       ...rest,
+      formPayloadJson: answers,
       application: {
         ...applicationRest,
         // The read-only view needs the admin-authored questions to label the
         // answers stored in formPayloadJson.
-        questions: normalizeQuestions(questionsJson),
+        questions: normalizeQuestions(questions),
       },
     },
   });

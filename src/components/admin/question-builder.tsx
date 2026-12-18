@@ -105,6 +105,8 @@ type QuestionBuilderProps = {
   /** Type used for questions created by "+ Add Question". */
   newQuestionType?: BuilderQuestionType;
   newQuestionOptionCount?: number;
+  allowEmpty?: boolean;
+  allowReplace?: boolean;
 };
 
 export function QuestionBuilder({
@@ -118,6 +120,8 @@ export function QuestionBuilder({
   labelPlaceholder = "e.g. What is your academic standing?",
   newQuestionType = "TEXT",
   newQuestionOptionCount = 1,
+  allowEmpty = false,
+  allowReplace = false,
 }: QuestionBuilderProps) {
   function updateQuestion(qIndex: number, fields: Partial<BuilderQuestion>) {
     onChange(questions.map((q, idx) => (idx === qIndex ? { ...q, ...fields } : q)));
@@ -129,6 +133,11 @@ export function QuestionBuilder({
 
   function removeQuestion(qIndex: number) {
     onChange(questions.filter((_, idx) => idx !== qIndex));
+  }
+
+  function replaceQuestion(qIndex: number) {
+    if (!window.confirm("Replace this with a different question? Existing answers will not be linked to the replacement.")) return;
+    onChange(questions.map((question, index) => index === qIndex ? createEmptyQuestion(question.type) : question));
   }
 
   function duplicateQuestion(qIndex: number) {
@@ -218,7 +227,7 @@ export function QuestionBuilder({
                 </Button>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className={allowReplace ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
                 {showRequiredToggle && (
                   <>
                     <label
@@ -253,12 +262,18 @@ export function QuestionBuilder({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={questions.length === 1}
+                  disabled={!allowEmpty && questions.length === 1}
                   onClick={() => removeQuestion(qIndex)}
                   className="h-8 px-2.5 style-caption font-semibold text-danger-ink hover:bg-danger-border/20 disabled:opacity-40"
                 >
                   Remove
                 </Button>
+
+                {allowReplace && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => replaceQuestion(qIndex)}>
+                    Replace
+                  </Button>
+                )}
               </div>
             </div>
 

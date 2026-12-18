@@ -11,6 +11,7 @@ import {
 } from "@/lib/application-form";
 import { sendApplicationConfirmationEmail } from "@/lib/emails/submit-application";
 import { prisma } from "@/lib/prisma";
+import { parseApplicationQuestions, questionAnswersForForm, questionAnswersForStorage } from "@/lib/application-questions";
 
 async function getCurrentUser() {
   const session = await auth();
@@ -41,7 +42,7 @@ export async function POST(
   const now = new Date();
 
   const application = await prisma.programApplication.findFirst({
-    where: { id },
+    where: { id, isArchived: false },
     select: {
       id: true,
       questionsJson: true,
@@ -63,12 +64,11 @@ export async function POST(
     return createErrorResponse("Application window has closed.", "BAD_REQUEST", 400);
   }
 
-  const layout = buildFormLayout(application.questionsJson);
+  const questionDefinitions = parseApplicationQuestions(application.questionsJson);
+  const layout = buildFormLayout(questionDefinitions);
 
   // Parse application custom questions
-  const rawQuestions = Array.isArray(application.questionsJson)
-    ? (application.questionsJson as Array<string | QuestionConfig>)
-    : [];
+  const rawQuestions = questionDefinitions;
   const questionsMap = parseQuestionConfigs(rawQuestions);
 
   // Default hardcoded personal field requirements (from personalFields array)
@@ -163,10 +163,7 @@ export async function POST(
     }
 
     // Safely extract values regardless of trailing asterisk presence in draft keys
-    const rawPayload =
-      draft.formPayloadJson && typeof draft.formPayloadJson === "object"
-        ? (draft.formPayloadJson as Record<string, unknown>)
-        : {};
+    const rawPayload = questionAnswersForForm(draft.formPayloadJson, questionDefinitions);
 
     const answers: Record<string, string> = {};
 
@@ -212,7 +209,7 @@ export async function POST(
     const normalizedFormPayloadJson =
       rawPayload === null
         ? Prisma.JsonNull
-        : (rawPayload as Prisma.InputJsonValue);
+        : (questionAnswersForStorage(rawPayload, questionDefinitions, true) as Prisma.InputJsonValue);
 
     const submission = await tx.applicationSubmission.create({
       data: {

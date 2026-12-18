@@ -13,6 +13,7 @@ import { personalFields } from "@/lib/data";
 import { FormattedLinks } from "@/components/ui/formatted-link";
 import { UTD_MAJORS, UTD_DEGREES, ACADEMIC_YEARS } from "@/lib/utd-data";
 import { getProgramTypeDesign } from "@/lib/program-types"; // Update import path if needed
+import { parseApplicationQuestions, questionAnswersForForm, questionAnswersForStorage, type ApplicationQuestion } from "@/lib/application-questions";
 import {
   EMPTY_LAYOUT,
   buildFormLayout,
@@ -235,6 +236,7 @@ export function MobileApplyForm() {
 
   const saveTimerRef = useRef<number | null>(null);
   const fieldValuesRef = useRef<FieldValues>({});
+  const questionDefinitionsRef = useRef<ApplicationQuestion[]>([]);
   const isReviewStep = activeStep === layout.reviewStepIndex;
 
   const design = getProgramTypeDesign(programType);
@@ -274,7 +276,7 @@ export function MobileApplyForm() {
           ? ((await applicationResponse.json()) as ApplicationResponse)
           : null;
 
-        const rawQuestions = applicationPayload?.application?.questions ?? [];
+        const rawQuestions = parseApplicationQuestions(applicationPayload?.application?.questions);
         const rawRequirements = applicationPayload?.application?.requiredProfileFields as
           | Record<string, boolean>
           | undefined;
@@ -299,43 +301,13 @@ export function MobileApplyForm() {
           });
         }
 
-        rawQuestions.forEach((q, idx) => {
-          if (typeof q === "string") {
-            const cleanLabel = q.trim() || `Question ${idx + 1}`;
-            qMap[cleanLabel] = { label: cleanLabel, type: "TEXT" };
-            normalizedLabels.push(cleanLabel);
-          } else if (q && typeof q === "object") {
-            const cleanLabel = q.label?.trim() || `Question ${idx + 1}`;
-            const rawType = String(q.type || "").toUpperCase().trim();
-            let normalizedType: QuestionType = "TEXT";
-
-            if (rawType === "DROPDOWN" || rawType === "SELECT") {
-              normalizedType = "DROPDOWN";
-            } else if (rawType === "FILE") {
-              normalizedType = "FILE";
-            } else if (rawType === "CHECKBOX" || rawType === "MULTISELECT") {
-              normalizedType = "CHECKBOX";
-            } else if (
-              rawType === "LONG_TEXT" ||
-              rawType === "LONGTEXT" ||
-              rawType === "TEXTAREA" ||
-              rawType === "PARAGRAPH"
-            ) {
-              normalizedType = "LONG_TEXT";
-            } else {
-              normalizedType = "TEXT";
-            }
-
-            qMap[cleanLabel] = {
-              ...q,
-              label: cleanLabel,
-              type: normalizedType,
-            };
-            normalizedLabels.push(cleanLabel);
-          }
+        rawQuestions.forEach((question) => {
+          qMap[question.label] = question;
+          normalizedLabels.push(question.label);
         });
 
         if (!controller.signal.aborted) {
+          questionDefinitionsRef.current = rawQuestions;
           setQuestionsMap(qMap);
 
           const profileHasResume = Boolean(profilePayload.profile?.resumeFile?.fileName);
@@ -347,7 +319,7 @@ export function MobileApplyForm() {
           const profileValues = profileToFieldValues(profilePayload.profile);
           const draftValues = extractStringValues(
             nextLayout.allFieldLabels,
-            draftPayload.draft?.formPayloadJson
+            questionAnswersForForm(draftPayload.draft?.formPayloadJson, rawQuestions)
           );
 
           const draftPayloadObj =
@@ -485,7 +457,7 @@ export function MobileApplyForm() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          formPayloadJson: nextValues,
+          formPayloadJson: questionAnswersForStorage(nextValues, questionDefinitionsRef.current, true),
           stepIndex: nextStepIndex,
         }),
       });

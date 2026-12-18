@@ -82,7 +82,7 @@ export function MobileWorkshopDetail({
           to watch the recording and take the attendance quiz.
         </div>
       ) : (
-        <WorkshopDetailClient workshop={workshop} />
+        <WorkshopDetailClient workshop={workshop} initiallyCompleted={initiallyWatched} />
       )}
 
       <div className="-mx-5 mt-auto">

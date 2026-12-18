@@ -4,6 +4,8 @@ import { createErrorResponse } from "@/lib/api-error";
 import { getAdminUser, getApplicationReviewer } from "@/lib/admin-app-auth";
 import { logAction } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { canManageApplications } from "@/lib/roles";
+import { applicationQuestionsSchema, prepareApplicationQuestions } from "@/lib/admin/application-question-editing";
 
 const programTypes = Object.values(ProgramType);
 
@@ -16,7 +18,10 @@ export async function GET() {
 
   const applications = await prisma.programApplication.findMany({
     // null means unrestricted; anything else narrows the reviewer to their programs.
-    where: allowedProgramTypes ? { programType: { in: allowedProgramTypes } } : undefined,
+    where: {
+      ...(!canManageApplications(currentUser.user.role) ? { isArchived: false } : {}),
+      ...(allowedProgramTypes ? { programType: { in: allowedProgramTypes } } : {}),
+    },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
@@ -30,6 +35,7 @@ export async function GET() {
       closeAt: true,
       decisionDate: true,
       visibleToUsers: true,
+      isArchived: true,
       createdAt: true,
       updatedAt: true,
       _count: { select: { submissions: true } },
@@ -71,7 +77,11 @@ export async function POST(request: Request) {
   const closeAt = typeof data.closeAt === "string" ? new Date(data.closeAt) : null;
   const decisionDate = typeof data.decisionDate === "string" && data.decisionDate ? new Date(data.decisionDate) : null;
   
-  const questions = Array.isArray(data.questions) ? data.questions : [];
+  const parsedQuestions = applicationQuestionsSchema.safeParse(data.questions ?? []);
+  if (!parsedQuestions.success) {
+    return createErrorResponse("Provide valid application questions with unique IDs and labels.", "BAD_REQUEST", 400);
+  }
+  const questions = prepareApplicationQuestions(parsedQuestions.data, []);
 
   if (!title || !description || !programTypes.includes(programType as ProgramType) || !openAt || !closeAt || Number.isNaN(openAt.getTime()) || Number.isNaN(closeAt.getTime()) || openAt >= closeAt || (decisionDate && Number.isNaN(decisionDate.getTime()))) {
     return createErrorResponse("Provide a title, description, valid program type, and an opening time before closing time.", "BAD_REQUEST", 400);
