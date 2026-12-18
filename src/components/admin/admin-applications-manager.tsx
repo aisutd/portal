@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ApplicationStatus, MembershipType, ProgramType, UserRole } from "@prisma/client";
 import { chicagoInputToUtc, formatChicagoDisplayDate, formatChicagoDateTimeInput } from "@/lib/timezone";
 import { normalizeUrl } from "@/lib/url";
+import { manageApplicationArchive } from "@/app/admin/applications/archive-actions";
 
 export function ExportCustomizerModal({
   application,
@@ -140,6 +141,7 @@ type Summary = {
   closeAt: string;
   decisionDate: string | null;
   visibleToUsers: boolean;
+  isArchived: boolean;
   submissionCount: number;
   acceptedCount: number;
   inReviewCount: number;
@@ -254,6 +256,13 @@ export function AdminApplicationsManager({
 }) {
   const [currUserId, setCurrUserId] = useState<string>(currentUserId ?? "");
   const [applications, setApplications] = useState<Summary[]>([]);
+  const [selectedApplicationIds, setSelectedApplicationIds] = useState<string[]>([]);
+  const [applicationsView, setApplicationsView] = useState<"active" | "archived">("active");
+  const [selectingApplications, setSelectingApplications] = useState(false);
+  const [selectingSubmissions, setSelectingSubmissions] = useState(false);
+  const hasLoadedApplications = useRef(false);
+  const detailRequestId = useRef(0);
+  const detailPanelRef = useRef<HTMLElement>(null);
   const [selectedId, setSelectedId] = useState(initialApplicationId ?? "");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState("");
@@ -292,6 +301,7 @@ export function AdminApplicationsManager({
   const [notes, setNotes] = useState("");
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [applicationToDelete, setApplicationToDelete] = useState<Summary | null>(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [pendingVisibilityState, setPendingVisibilityState] = useState<boolean>(false);
@@ -308,21 +318,39 @@ export function AdminApplicationsManager({
   /** The postings rail is collapsed and untoggleable for a single-posting reviewer. */
   const showPostingsList = isAppsListOpen && !isReviewerOnly;
 
-  const canEditOrPublish = isExecutiveOrDirector;
+  const canEditOrPublish = isExecutiveOrDirector && !detail?.isArchived;
   const canDelete = userRole === "EXECUTIVE";
 
   // Restricted: ONLY Executives and Directors can accept/reject/shortlist candidates
-  const canChangeStatus = isExecutiveOrDirector;
+  const canChangeStatus = isExecutiveOrDirector && !detail?.isArchived;
 
   const visibleApplications = useMemo(() => {
     return applications.filter((app) => {
+      if (app.isArchived !== (applicationsView === "archived")) return false;
       if (isOfficerOrAbove) return true;
       if (userRole === "MEMBER" && isAIMMentor) {
         return app.programType === "AI_MENTORSHIP_MENTEE";
       }
       return false;
     });
-  }, [applications, userRole, isAIMMentor, isOfficerOrAbove]);
+  }, [applications, applicationsView, userRole, isAIMMentor, isOfficerOrAbove]);
+
+  const archivedApplications = applications.filter((app) => app.isArchived);
+
+  function changeApplicationsView(view: "active" | "archived") {
+    if (view === applicationsView) return;
+    detailRequestId.current += 1;
+    setApplicationsView(view);
+    setSelectedApplicationIds([]);
+    setSelectedSubmissionIds([]);
+    setSelectingApplications(false);
+    setSelectingSubmissions(false);
+    setDetail(null);
+    setSelectedSubmissionId("");
+    setSelectedId(applications.find((app) => app.isArchived === (view === "archived"))?.id ?? "");
+    setMobileView("list");
+    setIsAppsListOpen(true);
+  }
 
   useEffect(() => {
     if (currentUserId) {
@@ -346,21 +374,31 @@ export function AdminApplicationsManager({
       return false;
     });
 
+    const showArchived = !hasLoadedApplications.current && initialApplicationId
+      ? isExecutiveOrDirector && Boolean(allowed.find((app) => app.id === initialApplicationId)?.isArchived)
+      : applicationsView === "archived";
+    hasLoadedApplications.current = true;
+    setApplicationsView(showArchived ? "archived" : "active");
     setApplications(allowed);
+    const viewApplications = allowed.filter((app) => app.isArchived === showArchived);
+    setSelectedApplicationIds((ids) => ids.filter((id) => viewApplications.some((app) => app.id === id)));
     setSelectedId((current) =>
-      current && allowed.some((app) => app.id === current) ? current : allowed[0]?.id || ""
+      viewApplications.some((app) => app.id === current) ? current : viewApplications[0]?.id || ""
     );
     setLoading(false);
   }
 
   async function loadDetail(applicationId: string) {
+    const requestId = ++detailRequestId.current;
     if (!applicationId) {
       setDetail(null);
       return;
     }
     const response = await fetch(`/api/admin/applications/${applicationId}`);
+    if (requestId !== detailRequestId.current) return;
     if (!response.ok) throw new Error("Unable to load application details.");
     const payload = (await response.json()) as { application: Detail; currentUserId: string };
+    if (requestId !== detailRequestId.current) return;
 
     if (payload.currentUserId && !currUserId) {
       setCurrUserId(payload.currentUserId);
@@ -383,6 +421,7 @@ export function AdminApplicationsManager({
         : payload.application.submissions[0]?.id || ""
     );
     setSelectedSubmissionIds([]);
+    setSelectingSubmissions(false);
   }
 
   useEffect(() => {
@@ -399,9 +438,7 @@ export function AdminApplicationsManager({
     setIsEditingApp(false);
     setSelectedProjectFilter("all");
     setSelectedChoiceRankFilter("all");
-    if (selectedId) {
-      void loadDetail(selectedId).catch((caught) => setError((caught as Error).message));
-    }
+    void loadDetail(selectedId).catch((caught) => setError((caught as Error).message));
   }, [selectedId]);
 
   const choiceQuestions = useMemo(() => {
@@ -701,12 +738,33 @@ export function AdminApplicationsManager({
     }
   }
 
-  async function handleDeleteApplication() {
-    if (!detail) return;
+  async function handleArchiveApplications(ids: string[], action: "archive" | "restore") {
+    if (action === "archive" && !window.confirm(`Archive ${ids.length} selected applications? They will be hidden from users. Drafts, submissions, and reviews will be preserved.`)) return;
     setSaving(true);
     setError(null);
     try {
-      const response = await fetch(`/api/admin/applications/${detail.id}`, {
+      await manageApplicationArchive(ids, action);
+      await loadApplications();
+      setSelectedApplicationIds([]);
+      setSelectingApplications(false);
+      if (detail && ids.includes(detail.id)) {
+        setDetail(null);
+        setIsEditingApp(false);
+      }
+    } catch {
+      setError("Unable to update applications. Refresh and try again.");
+      setLoading(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteApplication() {
+    if (!applicationToDelete) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/applications/${applicationToDelete.id}`, {
         method: "DELETE",
       });
 
@@ -716,6 +774,7 @@ export function AdminApplicationsManager({
       }
 
       setShowDeleteModal(false);
+      setApplicationToDelete(null);
       setSelectedId("");
       await loadApplications();
     } catch (caught) {
@@ -752,7 +811,7 @@ export function AdminApplicationsManager({
   }
 
   const toggleSelectAllSubmissions = () => {
-    if (selectedSubmissionIds.length === submissions.length) {
+    if (submissions.every((submission) => selectedSubmissionIds.includes(submission.id))) {
       setSelectedSubmissionIds([]);
     } else {
       setSelectedSubmissionIds(submissions.map((s) => s.id));
@@ -855,7 +914,7 @@ export function AdminApplicationsManager({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            {canEditOrPublish && (
+            {isExecutiveOrDirector && (
               <Button
                 size="sm"
                 variant="outline"
@@ -933,6 +992,27 @@ export function AdminApplicationsManager({
           </div>
         </div>
 
+        {isExecutiveOrDirector && (
+          <nav aria-label="Application views" className="flex gap-1 border-b border-border-soft">
+            {(["active", "archived"] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={applicationsView === view}
+                disabled={saving || loading}
+                onClick={() => changeApplicationsView(view)}
+                className={`border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
+                  applicationsView === view
+                    ? "border-brand text-brand"
+                    : "border-transparent text-ink-muted hover:border-border-soft hover:text-ink"
+                }`}
+              >
+                {view === "active" ? "Applications" : `Archived (${archivedApplications.length})`}
+              </button>
+            ))}
+          </nav>
+        )}
+
         {error ? (
           <div className="rounded-lg border border-danger-border bg-white p-4 text-danger-ink text-sm">
             {error}
@@ -956,7 +1036,7 @@ export function AdminApplicationsManager({
             <aside className={`flex flex-col h-full gap-3 min-w-0 transition-all ${mobileView === "detail" ? "hidden md:flex" : "flex"}`}>
               <div className="flex items-center justify-between px-1">
                 <h2 className="style-body-text text-xs font-bold uppercase tracking-wider text-ink-muted">
-                  Application Forms ({visibleApplications.length})
+                  {applicationsView === "archived" ? "Archived Forms" : "Application Forms"} ({visibleApplications.length})
                 </h2>
                 <button
                   type="button"
@@ -968,47 +1048,78 @@ export function AdminApplicationsManager({
                 </button>
               </div>
 
+              {isExecutiveOrDirector ? (
+                <div className="flex flex-wrap items-center gap-2" aria-label="Bulk application actions">
+                  <Button type="button" variant="ghost" size="sm" disabled={saving} aria-pressed={selectingApplications} onClick={() => {
+                    setSelectingApplications(!selectingApplications);
+                    setSelectedApplicationIds([]);
+                  }}>
+                    {selectingApplications ? "Cancel" : "Select"}
+                  </Button>
+                  {selectingApplications && <>
+                    <span className="style-caption" aria-live="polite">{selectedApplicationIds.length} selected</span>
+                    <Button type="button" variant="ghost" size="sm" disabled={saving || !selectedApplicationIds.length} onClick={() => void handleArchiveApplications(selectedApplicationIds, applicationsView === "archived" ? "restore" : "archive")}>
+                      {applicationsView === "archived" ? "Restore" : "Archive"}
+                    </Button>
+                  </>}
+                </div>
+              ) : null}
+
               {loading ? (
                 <p className="text-xs text-ink-muted p-2">Loading applications...</p>
               ) : visibleApplications.length ? (
                 <div className="space-y-2 h-full overflow-y-auto pr-1">
                   {visibleApplications.map((app) => (
-                    <button
-                      type="button"
-                      key={app.id}
-                      onClick={() => setSelectedId(app.id)}
-                      className={`w-full rounded-xl border p-3.5 text-left transition-all ${
-                        selectedId === app.id
-                          ? "border-brand/70 bg-brand-soft border-3 shadow-xs"
-                          : "border-border-soft bg-white hover:border-purple-ink/40"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="style-body-text font-semibold text-ink text-sm leading-snug">
-                          {app.title}
-                        </p>
-                        <span
-                          className={`mt-0.5 inline-block size-2 rounded-full shrink-0 ${
-                            app.visibleToUsers ? "bg-brand-mid" : "bg-stone-300"
-                          }`}
-                          title={app.visibleToUsers ? "Visible to users" : "Draft / Hidden"}
+                    <div key={app.id} className="flex items-start gap-2">
+                      {isExecutiveOrDirector && selectingApplications ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${app.title}`}
+                          className="mt-4 h-4 w-4 shrink-0"
+                          checked={selectedApplicationIds.includes(app.id)}
+                          disabled={saving}
+                          onChange={() => setSelectedApplicationIds((ids) => ids.includes(app.id) ? ids.filter((id) => id !== app.id) : [...ids, app.id])}
                         />
-                      </div>
-                      <div className="mt-2 flex items-center justify-between text-xs gap-2 text-ink-faint">
-                        <span className="font-medium px-1 py-0.5 bg-stone-100 rounded text-[11px]">
-                          Count: {app.submissionCount}
-                        </span>
-                        <span>Closes {formatChicagoDisplayDate(app.closeAt)}</span>
-                      </div>
-                      <p className="pt-2 text-xs font-medium text-ink-faint leading-snug">
-                        Decision Date: {formatChicagoDisplayDate(app.decisionDate)}
-                      </p>
-                    </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(app.id);
+                          setMobileView("detail");
+                        }}
+                        className={`w-full rounded-xl border p-3.5 text-left transition-all ${
+                          selectedId === app.id
+                            ? "border-brand/70 bg-brand-soft border-3 shadow-xs"
+                            : "border-border-soft bg-white hover:border-purple-ink/40"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="style-body-text font-semibold text-ink text-sm leading-snug">
+                            {app.title}
+                          </p>
+                          <span
+                            className={`mt-0.5 inline-block size-2 rounded-full shrink-0 ${
+                              app.visibleToUsers ? "bg-brand-mid" : "bg-stone-300"
+                            }`}
+                            title={app.visibleToUsers ? "Visible to users" : "Draft / Hidden"}
+                          />
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-xs gap-2 text-ink-faint">
+                          <span className="font-medium px-1 py-0.5 bg-stone-100 rounded text-[11px]">
+                            Count: {app.submissionCount}
+                          </span>
+                          <span>Closes {formatChicagoDisplayDate(app.closeAt)}</span>
+                        </div>
+                        <p className="pt-2 text-xs font-medium text-ink-faint leading-snug">
+                          Decision Date: {formatChicagoDisplayDate(app.decisionDate)}
+                        </p>
+                      </button>
+                    </div>
                   ))}
                 </div>
               ) : (
                 <p className="rounded-xl border border-border-soft bg-white p-4 text-xs text-ink-muted">
-                  No active applications found.
+                  {applicationsView === "archived" ? "No archived applications." : "No active applications found."}
                 </p>
               )}
             </aside>
@@ -1019,16 +1130,17 @@ export function AdminApplicationsManager({
             <div className={`flex flex-col h-full gap-3 min-w-0 transition-all ${mobileView === "detail" ? "hidden md:flex" : "flex"}`}>
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2">
-                  <input
+                  {selectingSubmissions && canChangeStatus && <input
                     type="checkbox"
                     checked={
                       submissions.length > 0 &&
-                      selectedSubmissionIds.length === submissions.length
+                      submissions.every((submission) => selectedSubmissionIds.includes(submission.id))
                     }
                     onChange={toggleSelectAllSubmissions}
+                    disabled={saving}
                     className="rounded border-stone-300 text-brand focus:ring-brand"
-                    title="Select All Applicants"
-                  />
+                    aria-label="Select all applicants"
+                  />}
                   <h2 className="style-body-text text-xs font-bold uppercase tracking-wider text-ink-muted">
                     Applicants ({submissions.length})
                   </h2>
@@ -1042,6 +1154,17 @@ export function AdminApplicationsManager({
                   ✕
                 </button>
               </div>
+
+              {canChangeStatus && (
+                <div>
+                  <Button type="button" variant="ghost" size="sm" disabled={saving} aria-pressed={selectingSubmissions} onClick={() => {
+                    setSelectingSubmissions(!selectingSubmissions);
+                    setSelectedSubmissionIds([]);
+                  }}>
+                    {selectingSubmissions ? "Cancel" : "Select"}
+                  </Button>
+                </div>
+              )}
 
               {selectedSubmissionIds.length > 0 && canChangeStatus ? (
                 <div className="rounded-xl border border-brand/30 bg-brand-soft/60 p-2.5 space-y-2">
@@ -1170,12 +1293,14 @@ export function AdminApplicationsManager({
                           : "border-border-soft bg-white hover:border-stone-300"
                       }`}
                     >
-                      <input
+                      {selectingSubmissions && canChangeStatus && <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleSelectSubmission(submission.id)}
+                        disabled={saving}
+                        aria-label={`Select ${candidateName}`}
                         className="rounded border-stone-300 text-brand focus:ring-brand shrink-0"
-                      />
+                      />}
                       <button
                         type="button"
                         onClick={() => {
@@ -1213,7 +1338,7 @@ export function AdminApplicationsManager({
           ) : null}
 
          {/* Application Detail View Main Panel */}
-        <section className={`w-full min-w-0 flex-1 rounded-2xl border border-border-soft bg-white p-5 lg:p-6 shadow-xs ${mobileView === "list" ? "hidden md:block" : "block"}`}>
+        <section ref={detailPanelRef} className={`w-full min-w-0 flex-1 rounded-2xl border border-border-soft bg-white p-5 lg:p-6 shadow-xs ${mobileView === "list" ? "hidden md:block" : "block"}`}>
           {detail ? (
             <>
               <div className="w-full min-w-0 border-b border-border-soft pb-4">
@@ -1244,7 +1369,7 @@ export function AdminApplicationsManager({
                                 : "bg-orange-soft text-orange-ink border-orange"
                             }`}
                           >
-                            {detail.visibleToUsers ? "Published" : "Unpublished"}
+                            {detail.isArchived ? "Archived" : detail.visibleToUsers ? "Published" : "Unpublished"}
                           </span>
                         </div>
                         <div className="flex flex-row mt-0.5">
@@ -1283,6 +1408,11 @@ export function AdminApplicationsManager({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {isExecutiveOrDirector ? (
+                      <Button size="sm" variant="outline" disabled={saving} onClick={() => void handleArchiveApplications([detail.id], detail.isArchived ? "restore" : "archive")}>
+                        {detail.isArchived ? "Restore" : "Archive"}
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="outline"
@@ -1318,7 +1448,7 @@ export function AdminApplicationsManager({
                       <Button
                         size="sm"
                         variant="danger"
-                        onClick={() => setShowDeleteModal(true)}
+                        onClick={() => { setApplicationToDelete(detail); setShowDeleteModal(true); }}
                       >
                         Delete
                       </Button>
@@ -1649,6 +1779,7 @@ export function AdminApplicationsManager({
                       <textarea
                         className="mt-3 min-h-24 w-full rounded-lg border border-border-soft bg-search-field p-3 text-xs focus:border-brand outline-none transition-all"
                         value={notes}
+                        disabled={detail.isArchived}
                         onChange={(event) => setNotes(event.target.value)}
                         placeholder="Add review notes or justification here..."
                       />
@@ -1659,7 +1790,7 @@ export function AdminApplicationsManager({
                             <Button
                               size="sm"
                               variant="ghost"
-                              disabled={saving}
+                              disabled={saving || detail.isArchived}
                               onClick={() => void updateSubmission()}
                             >
                               Save Notes
@@ -1761,7 +1892,7 @@ export function AdminApplicationsManager({
               Delete Application Posting
             </h3>
             <p className="mt-2 text-xs text-ink-muted">
-              Are you sure you want to delete <strong className="text-ink">{detail?.title}</strong>? This will permanently delete candidate submissions and reviews linked to this application.
+              Are you sure you want to delete <strong className="text-ink">{applicationToDelete?.title}</strong>? This will permanently delete candidate submissions and reviews linked to this application.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <Button variant="ghost" size="sm" onClick={() => setShowDeleteModal(false)}>

@@ -1,5 +1,9 @@
 export const dynamic = "force-dynamic";
 
+import { getAdminViewer } from "@/lib/admin-access";
+import { canManageEventArchive } from "@/lib/roles";
+import { EventBulkSelection } from "@/components/admin/event-bulk-selection";
+import { ArchivedEvents } from "@/components/admin/archived-events";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
@@ -8,77 +12,19 @@ import { EventRow } from "@/components/admin/event-row";
 import { Button } from "@/components/ui/button";
 import { MobileAdminEvents } from "@/components/mobile/admin/MobileAdminEvents";
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
-import type { EventRowData } from "@/components/admin/event-row";
+import { mapEventToRow } from "@/lib/admin/event-row-data";
+import { EventViewNav } from "@/components/admin/event-view-nav";
 
 export const metadata: Metadata = {
   title: "AIS Admin - Events",
   description: "Manage AIS events, RSVPs, and check-ins.",
 };
 
-type EventWithRsvps = Prisma.EventGetPayload<{
-  include: { rsvps: { include: { attendance: true } } };
-}>;
-
-function toDisplayStatus(event: { startTime: Date; endTime: Date; isPublished: boolean }) {
-  if (!event.isPublished) {
-    return { label: "Draft", bg: "#f3f4f6", color: "#4b5563" };
-  }
-  const now = new Date();
-  if (now < new Date(event.startTime)) return { label: "Upcoming", bg: "#e1e8ff", color: "#1f3aa3" };
-  if (now > new Date(event.endTime)) return { label: "Past", bg: "#efece3", color: "#8a8a93" };
-  return { label: "Live", bg: "#d2ecd9", color: "#2c5d3e" };
-}
-
-// Helper to convert an event into an EventRowData item
-function mapEventToRow(event: EventWithRsvps): EventRowData {
-  const now = new Date();
-  const isPast = new Date(event.endTime) < now;
-
-  // 1. Filter out cancelled RSVPs
-  // NOTE: Adjust `rsvp.status === "GOING"` (or `!rsvp.isCancelled`) to match your Prisma schema
-  const activeRsvps = event.rsvps.filter(
-    (rsvp) => rsvp.status !== "CANCELED"
-  );
-
-  const checkedInCountForEvent = activeRsvps.filter((rsvp) => Boolean(rsvp.attendance)).length;
-  const capacity = event.capacity ?? 0;
-  const progress = capacity > 0 ? Math.round((checkedInCountForEvent / capacity) * 100) : 0;
-  const baseStatus = toDisplayStatus(event);
-
-  // Deterministic date formatting for Server Components
-  const formattedDate = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(event.startTime));
-
-  return {
-    id: event.id,
-    imageUrl: event.imageUrl,
-    title: event.title,
-    status: baseStatus,
-    meta: `${formattedDate} · ${event.location}`,
-    leftInfo: capacity > 0 ? `${checkedInCountForEvent} / ${capacity} checked in` : "No capacity set",
-    rightInfo: `${activeRsvps.length} RSVPs`, // <-- Uses active count only
-    progress,
-    progressFill: isPast ? "#8a8a93" : "#2f5fe8",
-    dim: isPast,
-    actions: [
-      { label: "QR", variant: "primary", href: `/admin/events/${event.id}/check-in` },
-      { label: "Scan", variant: "primary", href: `/admin/events/${event.id}/scan` },
-      { label: "RSVPs", variant: "accent", href: `/admin/events/${event.id}/rsvps` },
-      { label: "Edit", variant: "ghost", href: `/admin/events/${event.id}/edit` },
-    ],
-  };
-}
-
 async function getEventViewModel() {
   const now = new Date();
 
   const events = await prisma.event.findMany({
+    where: { isArchived: false },
     orderBy: { startTime: "asc" },
     include: {
       rsvps: {
@@ -130,13 +76,23 @@ async function getEventViewModel() {
   };
 }
 
-export default async function AdminEventsPage() {
+export default async function AdminEventsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
   const data = await getEventViewModel();
+  const viewer = await getAdminViewer();
+  const canManage = canManageEventArchive(viewer?.role);
+  const showArchived = canManage && (await searchParams).view === "archived";
 
   return (
     <>
       <div className="md:hidden">
         <MobileAdminEvents 
+          canManage={canManage}
+          showArchived={showArchived}
+          archivedSection={showArchived ? <ArchivedEvents /> : null}
           stats={data.stats} 
           publishedRows={data.publishedRows} 
           draftRows={data.draftRows}
@@ -172,66 +128,75 @@ export default async function AdminEventsPage() {
               ))}
             </div>
 
-            {/* Published Events Section */}
-            <div className="flex flex-col gap-[12px]">
-              <div className="flex items-center justify-between">
-                <h3 className="style-section-header text-ink">
-                  Published Events ({data.publishedRows.length})
-                </h3>
-              </div>
-              {data.publishedRows.length > 0 ? (
-                data.publishedRows.map((e) => <EventRow key={e.id} {...e} />)
-              ) : (
-                <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-                  No active or upcoming published events.
-                </p>
-              )}
-            </div>
+            {canManage && <EventViewNav archived={showArchived} />}
 
-            {/* Draft Events Section */}
-            <div className="flex flex-col gap-[12px] pt-4">
-              <div className="flex items-center justify-between">
-                <h3 className="style-section-header text-ink">
-                  Drafts ({data.draftRows.length})
-                </h3>
-              </div>
-              {data.draftRows.length > 0 ? (
-                data.draftRows.map((e) => <EventRow key={e.id} {...e} />)
-              ) : (
-                <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-                  No draft events saved.
-                </p>
-              )}
-            </div>
+            {showArchived ? (
+              <ArchivedEvents />
+            ) : (
+              <>
+                <EventBulkSelection enabled={canManage}>
+                  {/* Published Events Section */}
+                  <div className="flex flex-col gap-[12px]">
+                    <div className="flex items-center justify-between">
+                      <h3 className="style-section-header text-ink">
+                        Published Events ({data.publishedRows.length})
+                      </h3>
+                    </div>
+                    {data.publishedRows.length > 0 ? (
+                      data.publishedRows.map((e) => <EventRow key={e.id} {...e} />)
+                    ) : (
+                      <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                        No active or upcoming published events.
+                      </p>
+                    )}
+                  </div>
 
-            {/* Past Events Section */}
-            <div className="flex flex-col gap-[12px] pt-4">
-              <div className="flex items-center justify-between">
-                <h3 className="style-section-header text-ink-muted">
-                  Past Events ({data.pastRows.length})
-                </h3>
-              </div>
-              {data.pastRows.length > 0 ? (
-                <div className="flex flex-col gap-[12px]">
-                  {data.pastRows.map((e) => <EventRow key={e.id} {...e} />)}
-                </div>
-              ) : (
-                <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-                  No past events recorded.
-                </p>
-              )}
-            </div>
+                  {/* Draft Events Section */}
+                  <div className="flex flex-col gap-[12px] pt-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="style-section-header text-ink">
+                        Drafts ({data.draftRows.length})
+                      </h3>
+                    </div>
+                    {data.draftRows.length > 0 ? (
+                      data.draftRows.map((e) => <EventRow key={e.id} {...e} />)
+                    ) : (
+                      <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                        No draft events saved.
+                      </p>
+                    )}
+                  </div>
 
-            <Link href="/admin/events/new" className="mt-2 block w-full">
-              <div className="flex w-full items-center justify-between rounded-[16px] bg-brand px-[23px] py-[21px] transition-opacity hover:opacity-95">
-                <span className="style-section-header leading-[21.25px] text-white [font-variation-settings:'wdth'_100]">
-                  + Create a new event
-                </span>
-                <span className="style-caption leading-[16.8px] tracking-[0.2px] text-white/80">
-                  title · date · location · capacity · tags
-                </span>
-              </div>
-            </Link>
+                  {/* Past Events Section */}
+                  <div className="flex flex-col gap-[12px] pt-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="style-section-header text-ink-muted">
+                        Past Events ({data.pastRows.length})
+                      </h3>
+                    </div>
+                    {data.pastRows.length > 0 ? (
+                      <div className="flex flex-col gap-[12px]">
+                        {data.pastRows.map((e) => <EventRow key={e.id} {...e} />)}
+                      </div>
+                    ) : (
+                      <p className="rounded-xl border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                        No past events recorded.
+                      </p>
+                    )}
+                  </div>
+                </EventBulkSelection>
+                <Link href="/admin/events/new" className="mt-2 block w-full">
+                  <div className="flex w-full items-center justify-between rounded-[16px] bg-brand px-[23px] py-[21px] transition-opacity hover:opacity-95">
+                    <span className="style-section-header leading-[21.25px] text-white [font-variation-settings:'wdth'_100]">
+                      + Create a new event
+                    </span>
+                    <span className="style-caption leading-[16.8px] tracking-[0.2px] text-white/80">
+                      title · date · location · capacity · tags
+                    </span>
+                  </div>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </div>

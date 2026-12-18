@@ -1,4 +1,7 @@
+import type { ReactNode } from "react";
+import { EventBulkSelection, EventSelectionCheckbox } from "@/components/admin/event-bulk-selection";
 import Link from "next/link";
+import { EventViewNav } from "@/components/admin/event-view-nav";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { MobileScreen } from "@/components/mobile/ui/MobileScreen";
@@ -8,6 +11,9 @@ import type { EventRowData } from "@/components/admin/event-row";
 import { EventCoverImage } from "@/components/events/event-cover-image";
 
 type MobileAdminEventsProps = {
+  canManage: boolean;
+  showArchived: boolean;
+  archivedSection: ReactNode;
   stats: StatCardData[];
   publishedRows: EventRowData[];
   draftRows: EventRowData[];
@@ -26,25 +32,15 @@ function MobileEventCard({ event }: { event: EventRowData }) {
           : "ring-ink-faint/15 bg-white/60"
       } ${event.dim ? "opacity-[0.72]" : ""}`}
     >
-      {/* Thumbnail + Title + Metadata */}
-      <div className="flex items-center gap-4">
-        {event.imageUrl ? (
-          <EventCoverImage
-            imageUrl={event.imageUrl}
-            alt={event.title}
-            className="h-[56px] w-[72px] shrink-0 rounded-[12px]"
-          />
-        ) : (
-          <EventCoverImage
-            imageUrl="/images/ais_logo_black-bg.jpg"
-            alt={event.title}
-            className="h-[56px] w-[72px] shrink-0 rounded-[12px]"
-          />
-        )}
-
-        <div className="flex min-w-0 flex-1 flex-col gap-[5px]">
-          <div className="flex flex-wrap items-center gap-[10px]">
-            <span className="style-label leading-[22.5px] text-ink font-semibold">
+      <div className="flex items-center gap-[12px]">
+        <EventSelectionCheckbox id={event.id} title={event.title} />
+        <EventCoverImage
+          imageUrl={event.imageUrl ?? undefined}
+          className="h-[44px] w-[56px] shrink-0 rounded-[10px] bg-photo"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-[8px]">
+            <span className="style-mobile-body font-bold text-ink">
               {event.title}
             </span>
             {event.status && (
@@ -118,6 +114,9 @@ function MobileEventCard({ event }: { event: EventRowData }) {
 }
 
 export function MobileAdminEvents({
+  canManage,
+  showArchived,
+  archivedSection,
   stats,
   publishedRows,
   draftRows,
@@ -158,60 +157,68 @@ export function MobileAdminEvents({
         ))}
       </div>
 
-      {/* Published Events */}
-      <div className="flex flex-col gap-[12px]">
-        <h3 className="style-mobile-title text-ink">
-          Published Events ({publishedRows.length})
-        </h3>
-        {publishedRows.length > 0 ? (
-          publishedRows.map((e) => <MobileEventCard key={e.id} event={e} />)
-        ) : (
-          <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-            No active or upcoming published events.
-          </div>
-        )}
-      </div>
+      {canManage && <EventViewNav archived={showArchived} />}
 
-      {/* Draft Events */}
-      <div className="flex flex-col gap-[12px] pt-2">
-        <h3 className="style-mobile-title text-ink">
-          Drafts ({draftRows.length})
-        </h3>
-        {draftRows.length > 0 ? (
-          draftRows.map((e) => <MobileEventCard key={e.id} event={e} />)
-        ) : (
-          <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-            No draft events saved.
-          </div>
-        )}
-      </div>
+      {showArchived ? (
+        archivedSection
+      ) : (
+        <>
+          <EventBulkSelection enabled={canManage}>
+            {/* Published Events */}
+            <div className="flex flex-col gap-[12px]">
+              <h3 className="style-mobile-title text-ink">
+                Published Events ({publishedRows.length})
+              </h3>
+              {publishedRows.length > 0 ? (
+                publishedRows.map((e) => <MobileEventCard key={e.id} event={e} />)
+              ) : (
+                <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                  No active or upcoming published events.
+                </div>
+              )}
+            </div>
 
-      {/* Past Events */}
-      <div className="flex flex-col gap-[12px] pt-2">
-        <h3 className="style-mobile-title text-ink-muted">
-          Past Events ({pastRows.length})
-        </h3>
-        {pastRows.length > 0 ? (
-          pastRows.map((e) => <MobileEventCard key={e.id} event={e} />)
-        ) : (
-          <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
-            No past events recorded.
-          </div>
-        )}
-      </div>
+            {/* Draft Events */}
+            <div className="flex flex-col gap-[12px] pt-2">
+              <h3 className="style-mobile-title text-ink">
+                Drafts ({draftRows.length})
+              </h3>
+              {draftRows.length > 0 ? (
+                draftRows.map((e) => <MobileEventCard key={e.id} event={e} />)
+              ) : (
+                <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                  No draft events saved.
+                </div>
+              )}
+            </div>
 
-      {/* Quick Action Link */}
-      <Link
-        href="/admin/events/new"
-        className="flex w-full flex-col gap-[4px] rounded-[16px] bg-brand px-[18px] py-[16px] transition-opacity hover:opacity-95"
-      >
-        <span className="style-mobile-title text-white">
-          + Create a new event
-        </span>
-        <span className="style-caption text-white/80">
-          title · date · location · capacity · tags
-        </span>
-      </Link>
+            {/* Past Events */}
+            <div className="flex flex-col gap-[12px] pt-2">
+              <h3 className="style-mobile-title text-ink-muted">
+                Past Events ({pastRows.length})
+              </h3>
+              {pastRows.length > 0 ? (
+                pastRows.map((e) => <MobileEventCard key={e.id} event={e} />)
+              ) : (
+                <div className="rounded-[16px] border border-dashed border-border-soft p-4 text-center style-caption text-ink-faint">
+                  No past events recorded.
+                </div>
+              )}
+            </div>
+          </EventBulkSelection>
+          <Link
+            href="/admin/events/new"
+            className="flex w-full flex-col gap-[4px] rounded-[16px] bg-brand px-[18px] py-[16px] transition-opacity hover:opacity-95"
+          >
+            <span className="style-mobile-title text-white">
+              + Create a new event
+            </span>
+            <span className="style-caption text-white/80">
+              title · date · location · capacity · tags
+            </span>
+          </Link>
+        </>
+      )}
     </MobileScreen>
   );
 }

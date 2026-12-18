@@ -1,4 +1,6 @@
+import { EventSelectionCheckbox } from "./event-bulk-selection";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { EventCoverImage } from "../events/event-cover-image";
@@ -27,6 +29,7 @@ export type EventRowData = {
 };
 
 export function EventRow({
+  id,
   title,
   imageUrl,
   status,
@@ -37,17 +40,19 @@ export function EventRow({
   progressFill,
   dim,
   actions,
-}: EventRowData) {
+  actionContent,
+}: EventRowData & { actionContent?: ReactNode }) {
   const isLive = status?.label?.toUpperCase() === "LIVE";
 
   return (
     <div
-      className={`flex w-full items-center gap-5 rounded-2xl ring-[0.5px] p-5 transition-all ${
+      className={`flex w-full flex-wrap items-center gap-4 xl:flex-nowrap xl:gap-5 rounded-2xl ring-[0.5px] p-5 transition-all ${
         isLive
           ? "bg-checked/60 ring-checked-text/15 shadow-md shadow-ink/10"
           : "ring-ink-faint/15 bg-white/60"
       } ${dim ? "opacity-[0.72]" : ""}`}
     >
+      <EventSelectionCheckbox id={id} title={title} />
       {/* Thumbnail */}
       {(imageUrl ? 
         <EventCoverImage
@@ -63,9 +68,9 @@ export function EventRow({
       )}
 
       {/* Title + schedule */}
-      <div className="flex min-w-[250px] shrink-0 flex-col gap-[5px]">
-        <div className="flex items-center gap-[10px]">
-          <span className="style-label leading-[22.5px] text-ink font-semibold">
+      <div className="flex min-w-0 flex-1 flex-col gap-[5px] xl:w-[250px] xl:flex-none">
+        <div className="flex flex-wrap items-center gap-[10px]">
+          <span className="style-label break-words leading-[22.5px] text-ink font-semibold">
             {title}
           </span>
           <span
@@ -87,7 +92,7 @@ export function EventRow({
       </div>
 
       {/* Progress */}
-      <div className="flex min-w-px flex-1 flex-col gap-[8px]">
+      <div className="flex w-full min-w-0 flex-col gap-[8px] xl:flex-1">
         <div className="flex items-center justify-between">
           <span className="style-caption leading-[16.8px] tracking-[0.2px] text-label-ink">
             {leftInfo}
@@ -105,7 +110,8 @@ export function EventRow({
       </div>
 
       {/* Actions */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {actionContent}
         {actions.map((a) => {
           const buttonNode = (
             <Button
